@@ -1,0 +1,231 @@
+# ============================================================
+#  Default Reconciliation Rule Configuration
+#  Schema version: 1.0
+# ============================================================
+
+workflow:
+  name: "Default Reconciliation"
+  version: "1.0"
+  description: "Default rules for bank vs ledger reconciliation"
+
+# ------------------------------
+# SOURCE DEFINITIONS
+# ------------------------------
+sources:
+  - name: "bank"
+    type: csv
+    file_pattern: "bank_statement_*.csv"
+    encoding: utf-8-sig
+    delimiter: ","
+    header_row: 0
+
+  - name: "ledger"
+    type: xlsx
+    file_pattern: "internal_ledger_*.xlsx"
+    sheet_name: "Transactions"
+    header_row: 0
+
+# ------------------------------
+# FIELD MAPPINGS
+# ------------------------------
+field_mappings:
+  bank:
+    "Transaction ID": "transaction_id"
+    "Transaction Date": "transaction_date"
+    "Amount": "amount"
+    "Currency": "currency"
+    "Beneficiary": "entity_name"
+    "Reference": "reference_number"
+    "Description": "description"
+
+  ledger:
+    "TX_REF": "transaction_id"
+    "TX_DATE": "transaction_date"
+    "AMOUNT": "amount"
+    "CCY": "currency"
+    "COUNTERPARTY": "entity_name"
+    "REF_NO": "reference_number"
+    "DETAILS": "description"
+
+# ------------------------------
+# TYPE CONVERSIONS
+# ------------------------------
+type_conversions:
+  amount:
+    target_type: decimal
+    precision: 2
+    bank:
+      source_type: string
+      decimal_separator: "."
+      thousands_separator: ","
+      multiplier: 1.0
+    ledger:
+      source_type: float
+      decimal_separator: "."
+      thousands_separator: ""
+      multiplier: 1.0
+
+  transaction_date:
+    target_type: date
+    bank:
+      source_type: string
+      format: "%Y-%m-%d"
+    ledger:
+      source_type: string
+      format: "%d/%m/%Y"
+
+  currency:
+    target_type: string
+    bank:
+      source_type: string
+      uppercase: true
+    ledger:
+      source_type: string
+      uppercase: true
+      enum_map:
+        "USD": "USD"
+        "US": "USD"
+        "EUR": "EUR"
+
+  entity_name:
+    target_type: string
+    bank:
+      source_type: string
+      strip: true
+      uppercase: true
+    ledger:
+      source_type: string
+      strip: true
+      uppercase: true
+
+# ------------------------------
+# AMOUNT NORMALIZATION
+# ------------------------------
+amount_normalization:
+  sign_conventions:
+    bank:
+      sign_convention: "natural"
+    ledger:
+      sign_convention: "natural"
+  rounding:
+    decimal_places: 2
+    rounding_mode: "half_even"
+
+# ------------------------------
+# DATE FORMATS
+# ------------------------------
+date_formats:
+  bank:
+    - "%Y-%m-%d"
+    - "%Y/%m/%d"
+    - "%Y%m%d"
+  ledger:
+    - "%d/%m/%Y"
+    - "%d-%m-%Y"
+    - "%Y-%m-%d"
+
+# ------------------------------
+# VALIDATION RULES
+# ------------------------------
+validation:
+  rules:
+    - name: "amount_positive"
+      description: "Amount must be greater than 0"
+      field: "amount"
+      condition: ">"
+      values: [0]
+      severity: "error"
+
+    - name: "valid_currency"
+      description: "Currency must be in supported list"
+      field: "currency"
+      condition: "in_list"
+      values: ["USD", "EUR", "GBP", "JPY", "CNY", "HKD", "SGD"]
+      severity: "error"
+
+    - name: "reasonable_date"
+      description: "Transaction date must be within reasonable range"
+      field: "transaction_date"
+      condition: "not_empty"
+      severity: "error"
+
+    - name: "entity_name_not_empty"
+      description: "Entity name should not be empty"
+      field: "entity_name"
+      condition: "not_empty"
+      severity: "warning"
+
+  on_failure: "record_exception"
+
+# ------------------------------
+# MATCHING CONFIGURATION
+# ------------------------------
+matching:
+  blocking:
+    enabled: true
+    keys:
+      - name: "amount_bucket"
+        type: "amount_bucket"
+        bucket_size: 10.0
+      - name: "name_prefix"
+        type: "prefix"
+        field: "entity_name"
+        chars: 3
+
+  passes:
+    - name: "exact"
+      strategy: "exact"
+      description: "Exact match by unique identifiers"
+      match_fields:
+        - "transaction_id"
+        - "reference_number"
+      confidence: 1.0
+      auto_confirm: true
+
+    - name: "high_confidence_fuzzy"
+      strategy: "fuzzy"
+      description: "High-confidence fuzzy match"
+      min_confidence: 0.85
+      auto_confirm: false
+      dimensions:
+        amount:
+          tolerance: 0.01
+          weight: 0.4
+        date:
+          tolerance_days: 2
+          weight: 0.3
+        name:
+          algorithm: "jaro_winkler"
+          threshold: 0.90
+          weight: 0.3
+
+    - name: "low_confidence_fuzzy"
+      strategy: "fuzzy"
+      description: "Low-confidence fuzzy match"
+      min_confidence: 0.60
+      auto_confirm: false
+      dimensions:
+        amount:
+          tolerance: 0.50
+          weight: 0.3
+        date:
+          tolerance_days: 5
+          weight: 0.3
+        name:
+          algorithm: "levenshtein"
+          threshold: 0.70
+          weight: 0.4
+
+# ------------------------------
+# EXCEPTION HANDLING
+# ------------------------------
+exceptions:
+  auto_escalate_after_days: 7
+
+# ------------------------------
+# SETTLEMENT CONFIGURATION
+# ------------------------------
+settlement:
+  currency: "USD"
+  netting: true
+  report_format: "xlsx"

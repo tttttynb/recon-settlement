@@ -1,0 +1,23 @@
+[project]
+name = "recon-settlement"
+version = "0.1.0"
+description = "Automated reconciliation and settlement system with DAG workflow engine"
+requires-python = ">=3.11"
+dependencies = [
+    "click>=8.1.0",
+    "rich>=13.0.0",
+    "openpyxl>=3.1.0",
+    "pyyaml>=6.0",
+    "rapidfuzz>=3.0.0",
+    "sqlalchemy>=2.0.0",
+]
+
+[project.scripts]
+recon = "recon.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
